@@ -5,7 +5,7 @@ The whole app is `www/index.html`. GitHub Actions wraps it with Capacitor and bu
 ## Build
 1. Push this folder to a GitHub repo (branch `main`).
 2. Open the **Actions** tab → **Build APK** (runs on every push, or press *Run workflow*).
-3. When it finishes, download **FractalDynamics-apk** from the run page, unzip, install `app-debug.apk`.
+3. When it finishes, open **Releases** on the repo page and download `Fractal-Dynamics.apk`.
 
 ## Controls
 - One finger: pan (or move the Julia seed in **Seed** / **Seed 2** mode)

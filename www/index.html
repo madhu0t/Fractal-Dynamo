@@ -1,0 +1,934 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#000000">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<title>Fractal Dynamics</title>
+<meta name="claude:search" content="A touch-friendly fractal explorer that renders Mandelbrot, Julia, Burning Ship, Tricorn and Newton fractals on the GPU. Pinch to zoom, drag to pan, and drag Julia seeds to sculpt shapes, with palettes, color cycling and orbit traps in a slide-up settings sheet. Full-screen dark canvas, like a fractal zoomer app.">
+<style>
+:root{
+  --cyan:#22d3ee;--fuchsia:#e879f9;--amber:#fbbf24;--emerald:#34d399;--indigo:#a5b4fc;--purple:#d8b4fe;
+  --panel:rgba(13,16,26,.9);--line:rgba(148,163,184,.18);--text:#e2e8f0;--mute:#94a3b8;
+  --sat:env(safe-area-inset-top,0px);--sab:env(safe-area-inset-bottom,0px);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;background:#000;color:var(--text);
+  font:14px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  overflow:hidden;overscroll-behavior:none;user-select:none;-webkit-user-select:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none}
+
+/* Top bar */
+#top{position:fixed;top:calc(var(--sat) + 10px);left:12px;right:12px;display:flex;
+  justify-content:space-between;align-items:flex-start;pointer-events:none;z-index:5;transition:opacity .25s}
+#hud{font:11px/1.45 ui-monospace,Menlo,Consolas,monospace;color:var(--cyan);text-shadow:0 1px 3px #000,0 0 6px #000;transition:opacity .25s}
+#topBtns{display:flex;gap:8px}
+.iconbtn{pointer-events:auto;width:42px;height:42px;border-radius:50%;padding:0;
+  background:rgba(6,182,212,.14);border:1px solid rgba(34,211,238,.45);color:var(--cyan);
+  backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);display:grid;place-items:center}
+.iconbtn svg,.dbtn svg{width:20px;height:20px}
+
+/* Dock */
+#dock{position:fixed;left:50%;bottom:calc(var(--sab) + 14px);transform:translateX(-50%);
+  display:flex;gap:4px;align-items:center;padding:5px;border-radius:999px;background:var(--panel);
+  border:1px solid var(--line);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  z-index:5;transition:opacity .25s,bottom .28s;white-space:nowrap}
+.seg{display:flex;background:rgba(255,255,255,.05);border-radius:999px;padding:2px;margin-right:2px}
+.seg button{border:0;background:transparent;color:var(--mute);font:700 11px/1 system-ui;letter-spacing:.06em;
+  text-transform:uppercase;padding:11px 11px;border-radius:999px}
+.seg button.on{background:rgba(34,211,238,.2);color:var(--cyan)}
+.seg button[data-mode=s1].on{background:rgba(129,140,248,.25);color:var(--indigo)}
+.seg button[data-mode=s2].on{background:rgba(192,132,252,.25);color:var(--purple)}
+.dbtn{border:0;background:transparent;color:var(--text);width:40px;height:40px;border-radius:50%;display:grid;place-items:center;padding:0}
+.dbtn.fx{color:var(--fuchsia)}
+.dbtn:active,.iconbtn:active,.seg button:active{transform:scale(.92)}
+.hidden{display:none!important}
+
+body.hideui #dock,body.hideui #top{opacity:0;pointer-events:none}
+body.hideui #dock *{pointer-events:none}
+#restore{position:fixed;top:calc(var(--sat) + 4px);right:4px;width:48px;height:48px;border:0;background:transparent;z-index:6;display:none;padding:0}
+#restore::after{content:"";position:absolute;top:17px;left:17px;width:14px;height:14px;border-radius:50%;
+  background:rgba(34,211,238,.3);border:1px solid rgba(34,211,238,.7)}
+body.hideui #restore{display:block}
+body.nohud #hud{opacity:0}
+
+/* Bottom sheet */
+#sheet{position:fixed;left:0;right:0;bottom:0;height:55vh;height:55dvh;max-width:560px;margin:0 auto;
+  background:var(--panel);backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+  border:1px solid var(--line);border-bottom:0;border-radius:18px 18px 0 0;z-index:10;
+  transform:translateY(105%);transition:transform .28s cubic-bezier(.2,.8,.2,1);
+  display:flex;flex-direction:column;padding-bottom:var(--sab)}
+#sheet.open{transform:none}
+body.sheetopen #dock{bottom:calc(55dvh + 10px)}
+#grab{padding:10px 0 6px;display:grid;place-items:center;touch-action:none}
+#grab i{width:42px;height:5px;border-radius:3px;background:#475569}
+#tabs{display:flex;gap:4px;padding:2px 12px 8px;border-bottom:1px solid var(--line)}
+#tabs button{flex:1;border:0;background:transparent;color:var(--mute);font:700 11px system-ui;
+  text-transform:uppercase;letter-spacing:.08em;padding:10px 0;border-radius:9px}
+#tabs button.on{color:#fff;background:rgba(255,255,255,.08)}
+#panes{flex:1;min-height:0;display:flex;flex-direction:column}
+.pane{display:none;flex:1;min-height:0;overflow-y:auto;padding:14px 18px 28px;-webkit-overflow-scrolling:touch;overscroll-behavior:contain}
+.pane.on{display:block}
+
+/* Controls */
+.row{margin:0 0 14px;--acc:var(--cyan)}
+.lab{display:flex;justify-content:space-between;align-items:center;font-size:12.5px;color:var(--mute);margin-bottom:4px}
+.lab b{font:500 12px ui-monospace,Menlo,monospace;color:var(--acc);padding:4px 8px;margin:-4px -8px;border-radius:6px}
+.lab b:active{background:rgba(255,255,255,.08)}
+input[type=range]{-webkit-appearance:none;appearance:none;width:100%;height:30px;background:transparent;margin:0}
+input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:#334155}
+input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;
+  background:var(--acc);margin-top:-9px;border:3px solid #0b1220;box-shadow:0 0 0 1px var(--acc)}
+input[type=range]::-moz-range-track{height:4px;border-radius:2px;background:#334155}
+input[type=range]::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--acc);border:3px solid #0b1220}
+.tog{display:flex;justify-content:space-between;align-items:center;padding:6px 0;margin-bottom:10px;font-size:13px;--acc:var(--cyan)}
+.tog input{-webkit-appearance:none;appearance:none;width:46px;height:27px;border-radius:14px;background:#334155;position:relative;transition:.2s;margin:0;flex:none}
+.tog input::after{content:"";position:absolute;top:3px;left:3px;width:21px;height:21px;border-radius:50%;background:#fff;transition:.2s}
+.tog input:checked{background:var(--acc)}
+.tog input:checked::after{left:22px}
+select{width:100%;background:#0b1220;color:var(--text);border:1px solid #334155;border-radius:10px;padding:11px 10px;font-size:14px;outline:none}
+h4{margin:20px 0 12px;font:800 10px system-ui;letter-spacing:.14em;text-transform:uppercase;color:var(--acc,var(--cyan))}
+h4:first-child{margin-top:2px}
+.swatches{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:14px}
+.swatches button{height:38px;border-radius:9px;border:2px solid transparent;opacity:.6;font:800 16px system-ui;color:#0f172a;padding:0}
+.swatches button.on{border-color:#fff;opacity:1}
+.stops{display:flex;flex-wrap:wrap;gap:8px;align-items:center;margin-bottom:8px}
+.stops input[type=color]{width:34px;height:34px;border:0;padding:0;background:none;border-radius:8px}
+.mini{width:34px;height:34px;border-radius:8px;background:#1e293b;border:1px solid #334155;color:var(--text);font-size:18px;padding:0}
+.gprev{height:10px;border-radius:5px;margin-bottom:14px}
+.btn{display:block;width:100%;padding:12px;border-radius:10px;border:1px solid #334155;background:#1e293b;color:var(--text);font:600 13px system-ui;margin-bottom:10px}
+.file{font-size:12px;color:var(--amber);margin-bottom:12px;width:100%}
+.note{font-size:11.5px;color:var(--mute);line-height:1.5;margin:-4px 0 14px}
+
+#toast{position:fixed;left:50%;top:calc(var(--sat) + 70px);transform:translateX(-50%);max-width:88vw;
+  background:rgba(15,23,42,.92);border:1px solid var(--line);color:var(--text);padding:10px 14px;border-radius:12px;
+  font-size:12.5px;line-height:1.45;text-align:center;z-index:20;opacity:0;transition:opacity .25s;pointer-events:none}
+#toast.on{opacity:1}
+</style>
+</head>
+<body>
+
+<canvas id="c"></canvas>
+
+<div id="top">
+  <div id="hud"></div>
+  <div id="topBtns">
+    <button class="iconbtn" id="btnSave" aria-label="Save image">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg>
+    </button>
+    <button class="iconbtn" id="btnHide" aria-label="Hide controls">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3l18 18M10.6 6.1A10 10 0 0 1 12 6c6 0 9.5 6 9.5 6a17 17 0 0 1-3 3.6M6.6 6.6C4 8.4 2.5 12 2.5 12S6 18 12 18c1.6 0 3-.4 4.3-1"/></svg>
+    </button>
+  </div>
+</div>
+<button id="restore" aria-label="Show controls"></button>
+
+<div id="dock">
+  <div class="seg" id="modeSeg">
+    <button data-mode="pan" class="on">Pan</button>
+    <button data-mode="s1">Seed</button>
+    <button data-mode="s2">Seed 2</button>
+  </div>
+  <button class="dbtn fx" id="btnSurprise" aria-label="Surprise me">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8zM19 16l.8 2.2L22 19l-2.2.8L19 22l-.8-2.2L16 19l2.2-.8z"/></svg>
+  </button>
+  <button class="dbtn" id="btnReset" aria-label="Reset view">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7M3 4v5h5"/></svg>
+  </button>
+  <button class="dbtn" id="btnSettings" aria-label="Settings">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 6h9M19 6h1M4 12h3M13 12h7M4 18h11M21 18h-0"/><circle cx="16" cy="6" r="2.2"/><circle cx="10" cy="12" r="2.2"/><circle cx="18" cy="18" r="2.2"/></svg>
+  </button>
+</div>
+
+<div id="sheet">
+  <div id="grab"><i></i></div>
+  <div id="tabs">
+    <button data-tab="fractal" class="on">Fractal</button>
+    <button data-tab="color">Color</button>
+    <button data-tab="traps">Traps</button>
+    <button data-tab="view">View</button>
+  </div>
+  <div id="panes">
+    <div class="pane on" id="p-fractal"></div>
+    <div class="pane" id="p-color"></div>
+    <div class="pane" id="p-traps"></div>
+    <div class="pane" id="p-view"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script id="vShader" type="x-shader/x-vertex">#version 300 es
+in vec2 a_position;
+out vec2 v_uv;
+void main() {
+    v_uv = a_position * 0.5 + 0.5;
+    gl_Position = vec4(a_position, 0.0, 1.0);
+}
+</script>
+
+<script id="fShader" type="x-shader/x-fragment">#version 300 es
+precision highp float;
+in vec2 v_uv;
+out vec4 outColor;
+
+uniform vec2 u_res;
+uniform vec2 u_offset;
+uniform float u_zoom;
+uniform float u_rotation;
+uniform int u_maxIter;
+uniform int u_fractalType;
+uniform float u_power;
+uniform vec2 u_juliaC;
+uniform vec2 u_juliaC2;
+uniform int u_multiMode;
+uniform int u_palette;
+uniform sampler2D u_gradientMap;
+uniform int u_samples;
+uniform float u_hue;
+uniform float u_sat;
+uniform float u_val;
+uniform float u_time;
+uniform int u_cycleColor;
+uniform float u_bailout;
+uniform int u_invertSpace;
+uniform int u_interiorGlow;
+uniform int u_trapType;
+uniform float u_trapBlend;
+uniform sampler2D u_trapMap;
+uniform float u_trapScale;
+uniform float u_trapSides;
+uniform float u_trapSharpness;
+uniform int u_trapOnly;
+uniform int u_isolateIter;
+
+#define PI 3.14159265359
+
+vec2 cMul(vec2 a, vec2 b) { return vec2(a.x*b.x - a.y*b.y, a.x*b.y + a.y*b.x); }
+vec2 cDiv(vec2 a, vec2 b) {
+    float d = dot(b, b);
+    if (d == 0.0) return vec2(0.0);
+    return vec2(dot(a, b), a.y*b.x - a.x*b.y) / d;
+}
+vec2 cPow(vec2 z, float p) {
+    float r = length(z);
+    if (r == 0.0) return vec2(0.0);
+    float theta = atan(z.y, z.x);
+    return pow(r, p) * vec2(cos(p*theta), sin(p*theta));
+}
+vec3 rgb2hsv(vec3 c) {
+    vec4 K = vec4(0.0, -1.0/3.0, 2.0/3.0, -1.0);
+    vec4 p = mix(vec4(c.bg, K.wz), vec4(c.gb, K.xy), step(c.b, c.g));
+    vec4 q = mix(vec4(p.xyw, c.r), vec4(c.r, p.yzx), step(p.x, c.r));
+    float d = q.x - min(q.w, q.y);
+    float e = 1.0e-10;
+    return vec3(abs(q.z + (q.w - q.y) / (6.0*d + e)), d / (q.x + e), q.x);
+}
+vec3 hsv2rgb(vec3 c) {
+    vec4 K = vec4(1.0, 2.0/3.0, 1.0/3.0, 3.0);
+    vec3 p = abs(fract(c.xxx + K.xyz) * 6.0 - K.www);
+    return c.z * mix(K.xxx, clamp(p - K.xxx, 0.0, 1.0), c.y);
+}
+vec3 palette(float t, int pType) {
+    if (pType == 5) return texture(u_gradientMap, vec2(fract(t), 0.5)).rgb;
+    vec3 a = vec3(0.5), b = vec3(0.5), c, d;
+    if (pType == 1)      { c = vec3(1.0);           d = vec3(0.0, 0.10, 0.20); }
+    else if (pType == 2) { c = vec3(1.0, 1.0, 0.5); d = vec3(0.8, 0.90, 0.30); }
+    else if (pType == 3) { c = vec3(1.0);           d = vec3(0.3, 0.20, 0.20); }
+    else                 { c = vec3(1.0, 0.7, 0.4); d = vec3(0.0, 0.15, 0.20); }
+    return a + b * cos(6.28318 * (c*t + d));
+}
+
+vec2 step1(vec2 z, vec2 add) {
+    if (u_fractalType == 2) z = abs(z);
+    else if (u_fractalType == 4) z = vec2(z.x, -z.y);
+    return cPow(z, u_power) + add;
+}
+
+vec3 calcPixel(vec2 pxCoord) {
+    vec2 uv = (pxCoord - 0.5 * u_res) / min(u_res.x, u_res.y) / u_zoom;
+    float s = sin(u_rotation), co = cos(u_rotation);
+    uv = vec2(uv.x*co - uv.y*s, uv.x*s + uv.y*co);
+    vec2 c = uv + u_offset;
+    if (u_invertSpace == 1) c = cDiv(vec2(1.0, 0.0), c);
+
+    vec2 z = c;
+    vec2 seedA = c;
+    vec2 seedB = u_juliaC2;
+    if (u_fractalType == 1) seedA = u_juliaC;
+
+    float iter = 0.0;
+    float minTrapDist = 1e20;
+
+    for (int i = 0; i < 2000; i++) {
+        if (i >= u_maxIter) break;
+
+        if (u_fractalType == 3) {           // Newton z^3 - 1
+            vec2 z2 = cMul(z, z);
+            vec2 f = cMul(z2, z) - vec2(1.0, 0.0);
+            vec2 st = cDiv(f, 3.0 * z2);
+            z -= st;
+            if (dot(st, st) < 0.000001) break;
+        } else if (u_multiMode == 1) {      // Bifractal
+            z = step1(z, (i % 2 == 0) ? seedA : seedB);
+        } else if (u_multiMode == 2) {      // Magnetic poles
+            vec2 add = cDiv(seedA, z - vec2(1.0, 0.0)) + cDiv(seedB, z - vec2(-1.0, 0.0));
+            z = step1(z, add);
+        } else {
+            z = step1(z, seedA);
+        }
+
+        if (u_isolateIter == -1 || i == u_isolateIter) {
+            if (u_trapType == 1) minTrapDist = min(minTrapDist, dot(z, z));
+            else if (u_trapType == 2) minTrapDist = min(minTrapDist, min(abs(z.x), abs(z.y)));
+            else if (u_trapType == 3) minTrapDist = min(minTrapDist, abs(length(z) - 1.0));
+            else if (u_trapType == 4) {
+                float a = atan(z.y, z.x);
+                float r = PI * 2.0 / u_trapSides;
+                float d = cos(floor(0.5 + a/r)*r - a) * length(z);
+                minTrapDist = min(minTrapDist, abs(d - 1.0));
+            } else if (u_trapType == 5) {
+                vec2 tuv = (z / u_trapScale) * 0.5 + 0.5;
+                tuv.y = 1.0 - tuv.y;
+                if (tuv.x >= 0.0 && tuv.x <= 1.0 && tuv.y >= 0.0 && tuv.y <= 1.0) {
+                    if (texture(u_trapMap, tuv).a > 0.5) minTrapDist = min(minTrapDist, length(z));
+                }
+            }
+        }
+
+        if (u_fractalType != 3 && dot(z, z) > u_bailout) break;
+        iter += 1.0;
+    }
+
+    if (u_trapOnly == 1) {
+        if (u_trapType > 0) return vec3(pow(exp(-minTrapDist * u_trapSharpness), 1.2));
+        return vec3(0.0);
+    }
+
+    vec3 baseColor = vec3(0.0);
+    if (u_fractalType == 3) {
+        float hue = atan(z.y, z.x) / (2.0*PI) + 0.5;
+        baseColor = hsv2rgb(vec3(hue, 0.8, 1.0 - iter / float(u_maxIter)));
+    } else if (iter < float(u_maxIter)) {
+        float log_zn = log(dot(z, z)) / 2.0;
+        float nu = log(log_zn / log(2.0)) / log(max(u_power, 1.0001));
+        float t = (iter + 1.0 - nu) / float(u_maxIter);
+        baseColor = palette(t * 3.0, u_palette);
+    } else if (u_interiorGlow == 1) {
+        float zMag = length(z);
+        baseColor = palette(zMag*5.0 - u_time*0.5, u_palette) * clamp(zMag*2.0, 0.2, 0.8);
+    }
+
+    if (baseColor != vec3(0.0)) {
+        vec3 hsv = rgb2hsv(baseColor);
+        hsv.x = fract(hsv.x + u_hue + (u_cycleColor == 1 ? u_time*0.2 : 0.0));
+        hsv.y = clamp(hsv.y * u_sat, 0.0, 1.0);
+        hsv.z = clamp(hsv.z * u_val, 0.0, 1.0);
+        baseColor = hsv2rgb(hsv);
+    }
+
+    if (u_trapType > 0 && u_trapBlend > 0.0) {
+        float ti = pow(exp(-minTrapDist * u_trapSharpness), 1.2);
+        baseColor = mix(baseColor, vec3(1.0), u_trapBlend * ti);
+    }
+    return baseColor;
+}
+
+void main() {
+    vec3 acc = vec3(0.0);
+    for (int sy = 0; sy < 4; sy++) {
+        if (sy >= u_samples) break;
+        for (int sx = 0; sx < 4; sx++) {
+            if (sx >= u_samples) break;
+            vec2 sub = (vec2(float(sx), float(sy)) + 0.5) / float(u_samples) - 0.5;
+            acc += calcPixel(gl_FragCoord.xy + sub);
+        }
+    }
+    acc /= float(u_samples * u_samples);
+    vec2 p = v_uv * 2.0 - 1.0;
+    acc *= 1.0 - 0.2 * dot(p, p);
+    outColor = vec4(acc, 1.0);
+}
+</script>
+
+<script>
+(() => {
+'use strict';
+
+/* ---------------- State ---------------- */
+const STORE_KEY = 'fractal-dynamics-v2';
+const DEFAULTS = {
+  type: 0, multi: 0, maxIter: 150, power: 2, bailout: 256, invert: false,
+  j1r: -0.7, j1i: 0.27, drift1: false, speed1: 1,
+  j2r: 0.35, j2i: 0.35, drift2: false, speed2: 1,
+  palette: 1, hue: 0, sat: 1, val: 1, cycle: false, cycleSpeed: 1, glow: false,
+  custom: ['#ff0000', '#ffff00', '#00ff00', '#00ffff', '#0000ff', '#ff00ff'],
+  trapType: 0, trapSides: 6, trapScale: 2, trapBlend: 0, trapSharp: 15,
+  isolate: false, targetIter: 5, trapOnly: false,
+  rotation: 0, res: 0.75, ssaa: 1, hud: true
+};
+const CAMERA_DEFAULT = { 0: [[-0.6, 0], 0.36], 1: [[0, 0], 0.32], 2: [[-0.45, -0.5], 0.3], 3: [[0, 0], 0.4], 4: [[-0.2, 0], 0.34] };
+
+let S = JSON.parse(JSON.stringify(DEFAULTS));
+let offset = [-0.6, 0], zoom = 0.36;
+try {
+  const saved = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
+  if (saved) { Object.assign(S, saved.S || {}); if (saved.offset) offset = saved.offset; if (saved.zoom) zoom = saved.zoom; }
+} catch (e) {}
+S.drift1 = false; S.drift2 = false; // never auto-start animations
+
+let saveTimer = null;
+function saveSoon() {
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    try { localStorage.setItem(STORE_KEY, JSON.stringify({ S, offset, zoom })); } catch (e) {}
+  }, 500);
+}
+
+let needsRender = true, interacting = false, mode = 'pan';
+let shaderTime = 0, driftTime = 0, driftTime2 = 0;
+let driftBase = [0, 0], driftBase2 = [0, 0];
+let zoomTween = null;
+
+/* ---------------- DOM helpers ---------------- */
+const $ = id => document.getElementById(id);
+const canvas = $('c');
+const sheet = $('sheet');
+let toastTimer;
+function toast(msg, ms = 2600) {
+  const t = $('toast'); t.innerHTML = msg; t.classList.add('on');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => t.classList.remove('on'), ms);
+}
+
+/* ---------------- WebGL ---------------- */
+const gl = canvas.getContext('webgl2', { preserveDrawingBuffer: true, antialias: false });
+if (!gl) { document.body.innerHTML = '<p style="padding:40px;color:#fff">This device does not support WebGL2.</p>'; return; }
+
+function compile(type, id) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, $(id).textContent.trim());
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) console.error(gl.getShaderInfoLog(sh));
+  return sh;
+}
+const program = gl.createProgram();
+gl.attachShader(program, compile(gl.VERTEX_SHADER, 'vShader'));
+gl.attachShader(program, compile(gl.FRAGMENT_SHADER, 'fShader'));
+gl.bindAttribLocation(program, 0, 'a_position');
+gl.linkProgram(program);
+gl.useProgram(program);
+
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+const texTrap = gl.createTexture();
+gl.activeTexture(gl.TEXTURE0);
+gl.bindTexture(gl.TEXTURE_2D, texTrap);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 0]));
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+const texGrad = gl.createTexture();
+gl.activeTexture(gl.TEXTURE1);
+gl.bindTexture(gl.TEXTURE_2D, texGrad);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 256, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+const U = {};
+['res','offset','zoom','rotation','maxIter','fractalType','power','juliaC','juliaC2','multiMode','palette','gradientMap',
+ 'samples','hue','sat','val','time','cycleColor','bailout','invertSpace','interiorGlow','trapType','trapBlend','trapMap',
+ 'trapScale','trapSides','trapSharpness','trapOnly','isolateIter'].forEach(n => U[n] = gl.getUniformLocation(program, 'u_' + n));
+
+canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); toast('Graphics reset — reloading…'); });
+canvas.addEventListener('webglcontextrestored', () => location.reload());
+
+function updateGradientTexture() {
+  const c = document.createElement('canvas'); c.width = 256; c.height = 1;
+  const ctx = c.getContext('2d');
+  const g = ctx.createLinearGradient(0, 0, 256, 0);
+  const cols = S.custom.length > 1 ? S.custom : [S.custom[0], S.custom[0]];
+  cols.forEach((col, i) => g.addColorStop(i / (cols.length - 1), col));
+  ctx.fillStyle = g; ctx.fillRect(0, 0, 256, 1);
+  gl.activeTexture(gl.TEXTURE1);
+  gl.bindTexture(gl.TEXTURE_2D, texGrad);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, c);
+  const pv = $('gprev'); if (pv) pv.style.background = `linear-gradient(90deg,${S.custom.join(',')})`;
+  needsRender = true;
+}
+
+/* ---------------- Sizing ---------------- */
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  canvas.width = Math.max(1, Math.round(canvas.clientWidth * dpr * S.res));
+  canvas.height = Math.max(1, Math.round(canvas.clientHeight * dpr * S.res));
+  needsRender = true;
+}
+window.addEventListener('resize', resize);
+
+/* ---------------- Coordinates ---------------- */
+function worldAt(cx, cy) {
+  const r = canvas.getBoundingClientRect();
+  const m = Math.min(r.width, r.height);
+  const nx = (cx - r.left - r.width / 2) / m / zoom, ny = -(cy - r.top - r.height / 2) / m / zoom;
+  const rot = S.rotation * Math.PI / 180, s = Math.sin(rot), c = Math.cos(rot);
+  return { x: nx * c - ny * s + offset[0], y: nx * s + ny * c + offset[1] };
+}
+function zoomAt(cx, cy, f) {
+  const a = worldAt(cx, cy);
+  zoom = Math.min(Math.max(zoom * f, 0.05), 5e6);
+  const b = worldAt(cx, cy);
+  offset[0] += a.x - b.x; offset[1] += a.y - b.y;
+  needsRender = true;
+}
+
+const canSeed1 = () => S.type === 1 || (S.multi !== 0 && S.type !== 3);
+const canSeed2 = () => S.multi !== 0 && S.type !== 3;
+
+function seedAt(cx, cy, which) {
+  const w = worldAt(cx, cy);
+  if (which === 1) {
+    if (!canSeed1()) return;
+    if (S.drift1) driftBase = [w.x, w.y]; else { S.j1r = w.x; S.j1i = w.y; }
+    syncCtl('j1r'); syncCtl('j1i');
+  } else {
+    if (!canSeed2()) return;
+    if (S.drift2) driftBase2 = [w.x, w.y]; else { S.j2r = w.x; S.j2i = w.y; }
+    syncCtl('j2r'); syncCtl('j2i');
+  }
+  needsRender = true; saveSoon();
+}
+
+/* ---------------- Touch / pointer gestures ---------------- */
+const pts = new Map();
+let tapStart = null, lastTap = null;
+const centroid = () => { let x = 0, y = 0; for (const p of pts.values()) { x += p.x; y += p.y; } return { x: x / pts.size, y: y / pts.size }; };
+const spread = () => { const a = [...pts.values()]; return a.length < 2 ? 0 : Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y); };
+
+canvas.addEventListener('pointerdown', e => {
+  try { canvas.setPointerCapture(e.pointerId); } catch (err) {}
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  interacting = true; zoomTween = null;
+  if (pts.size === 1) {
+    tapStart = { x: e.clientX, y: e.clientY, t: performance.now() };
+    if (mode === 's1') seedAt(e.clientX, e.clientY, 1);
+    else if (mode === 's2') seedAt(e.clientX, e.clientY, 2);
+    // mouse: right/middle button always pans
+  } else tapStart = null;
+  needsRender = true;
+});
+
+canvas.addEventListener('pointermove', e => {
+  if (!pts.has(e.pointerId)) return;
+  const pc = centroid(), ps = spread();
+  pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const nc = centroid(), ns = spread();
+  if (tapStart && Math.hypot(e.clientX - tapStart.x, e.clientY - tapStart.y) > 10) tapStart = null;
+
+  const mousePan = e.pointerType === 'mouse' && (e.buttons & 6);
+  if (pts.size === 1 && mode !== 'pan' && !mousePan) {
+    seedAt(nc.x, nc.y, mode === 's1' ? 1 : 2);
+    return;
+  }
+  const a = worldAt(pc.x, pc.y);
+  if (pts.size >= 2 && ps > 0 && ns > 0) zoom = Math.min(Math.max(zoom * ns / ps, 0.05), 5e6);
+  const b = worldAt(nc.x, nc.y);
+  offset[0] += a.x - b.x; offset[1] += a.y - b.y;
+  needsRender = true;
+});
+
+function endPointer(e) {
+  if (!pts.has(e.pointerId)) return;
+  pts.delete(e.pointerId);
+  if (pts.size === 0) {
+    interacting = false; needsRender = true; saveSoon();
+    const now = performance.now();
+    if (tapStart && now - tapStart.t < 260 && mode === 'pan') {
+      if (lastTap && now - lastTap.t < 320 && Math.hypot(tapStart.x - lastTap.x, tapStart.y - lastTap.y) < 40) {
+        zoomTween = { x: tapStart.x, y: tapStart.y, f: 2.5, t0: now, applied: 1 };
+        lastTap = null;
+      } else lastTap = { x: tapStart.x, y: tapStart.y, t: now };
+    }
+    tapStart = null;
+  }
+}
+canvas.addEventListener('pointerup', endPointer);
+canvas.addEventListener('pointercancel', endPointer);
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  zoomAt(e.clientX, e.clientY, e.deltaY > 0 ? 0.87 : 1.15); saveSoon();
+}, { passive: false });
+
+/* ---------------- Mode segmented control ---------------- */
+const segBtns = [...document.querySelectorAll('#modeSeg button')];
+function setMode(m) {
+  mode = m;
+  segBtns.forEach(b => b.classList.toggle('on', b.dataset.mode === m));
+  if (m === 's1') toast('Drag on the fractal to move <b style="color:var(--indigo)">Seed 1</b>. Pinch still zooms.', 2000);
+  if (m === 's2') toast('Drag on the fractal to move <b style="color:var(--purple)">Seed 2</b>. Pinch still zooms.', 2000);
+}
+segBtns.forEach(b => b.addEventListener('click', () => setMode(b.dataset.mode)));
+function refreshModes() {
+  segBtns[1].classList.toggle('hidden', !canSeed1());
+  segBtns[2].classList.toggle('hidden', !canSeed2());
+  if ((mode === 's1' && !canSeed1()) || (mode === 's2' && !canSeed2())) setMode('pan');
+}
+
+/* ---------------- Settings sheet builder ---------------- */
+const syncers = {};
+const visRules = [];
+function syncCtl(k) { if (syncers[k]) syncers[k](); }
+function syncAll() { Object.values(syncers).forEach(f => f()); refreshVis(); }
+function refreshVis() { visRules.forEach(([el, fn]) => el.classList.toggle('hidden', !fn())); refreshModes(); }
+function el(html) { const d = document.createElement('div'); d.innerHTML = html.trim(); return d.firstElementChild; }
+function add(pane, node, showIf) { $('p-' + pane).appendChild(node); if (showIf) visRules.push([node, showIf]); return node; }
+
+const hooks = {};
+function changed(k) {
+  needsRender = true;
+  if (hooks[k]) hooks[k]();
+  refreshVis(); saveSoon();
+}
+
+function heading(pane, text, acc, showIf) {
+  const h = el(`<h4>${text}</h4>`); if (acc) h.style.setProperty('--acc', acc);
+  return add(pane, h, showIf);
+}
+function slider(pane, k, label, min, max, step, dec, acc, showIf) {
+  const row = el(`<div class="row"><div class="lab"><span>${label}</span><b></b></div><input type="range" min="${min}" max="${max}" step="${step}"></div>`);
+  if (acc) row.style.setProperty('--acc', acc);
+  const b = row.querySelector('b'), r = row.querySelector('input');
+  syncers[k] = () => { r.value = S[k]; b.textContent = (+S[k]).toFixed(dec); };
+  r.addEventListener('input', () => { S[k] = parseFloat(r.value); b.textContent = S[k].toFixed(dec); changed(k); });
+  b.addEventListener('click', () => {
+    const v = prompt(label, (+S[k]).toFixed(dec));
+    if (v === null || v.trim() === '' || isNaN(parseFloat(v))) return;
+    S[k] = Math.min(max, Math.max(min, parseFloat(v)));
+    syncers[k](); changed(k);
+  });
+  syncers[k]();
+  return add(pane, row, showIf);
+}
+function toggle(pane, k, label, acc, showIf) {
+  const row = el(`<label class="tog"><span>${label}</span><input type="checkbox"></label>`);
+  if (acc) row.style.setProperty('--acc', acc);
+  const i = row.querySelector('input');
+  syncers[k] = () => { i.checked = !!S[k]; };
+  i.addEventListener('change', () => { S[k] = i.checked; changed(k); });
+  syncers[k]();
+  return add(pane, row, showIf);
+}
+function select(pane, k, label, opts, numeric, showIf) {
+  const row = el(`<div class="row"><div class="lab"><span>${label}</span></div><select>${opts.map(([v, t]) => `<option value="${v}">${t}</option>`).join('')}</select></div>`);
+  const s = row.querySelector('select');
+  syncers[k] = () => { s.value = String(S[k]); };
+  s.addEventListener('change', () => { S[k] = numeric ? parseFloat(s.value) : s.value; changed(k); });
+  syncers[k]();
+  return add(pane, row, showIf);
+}
+
+/* --- Fractal tab --- */
+select('fractal', 'type', 'Algorithm', [[0, 'Mandelbrot  (z² + c)'], [1, 'Julia  (z² + k)'], [2, 'Burning Ship'], [4, 'Tricorn (Mandelbar)'], [3, "Newton's Method  (z³ − 1)"]], true);
+select('fractal', 'multi', 'Multi-seed interaction', [[0, 'Single seed (standard)'], [1, 'Alternating iterations (Bifractal)'], [2, 'Magnetic poles (rational gravity)']], true, () => S.type !== 3);
+slider('fractal', 'maxIter', 'Max iterations (detail)', 10, 2000, 10, 0);
+slider('fractal', 'power', 'Exponent (power of z)', 1, 6, 0.05, 2, null, () => S.type !== 3);
+slider('fractal', 'bailout', 'Bailout radius', 4, 1024, 4, 0, 'var(--emerald)', () => S.type !== 3);
+toggle('fractal', 'invert', 'Invert space (1 / z)', 'var(--emerald)');
+
+heading('fractal', 'Julia constant — Seed 1', 'var(--indigo)', canSeed1);
+slider('fractal', 'j1r', 'Real', -2, 2, 0.001, 4, 'var(--indigo)', canSeed1);
+slider('fractal', 'j1i', 'Imaginary', -2, 2, 0.001, 4, 'var(--indigo)', canSeed1);
+toggle('fractal', 'drift1', 'Lissajous seed drift', 'var(--indigo)', canSeed1);
+slider('fractal', 'speed1', 'Drift speed', 0.05, 20, 0.05, 2, 'var(--indigo)', () => canSeed1() && S.drift1);
+
+heading('fractal', 'Julia constant — Seed 2', 'var(--purple)', canSeed2);
+slider('fractal', 'j2r', 'Real', -2, 2, 0.001, 4, 'var(--purple)', canSeed2);
+slider('fractal', 'j2i', 'Imaginary', -2, 2, 0.001, 4, 'var(--purple)', canSeed2);
+toggle('fractal', 'drift2', 'Lissajous seed drift', 'var(--purple)', canSeed2);
+slider('fractal', 'speed2', 'Drift speed', 0.05, 20, 0.05, 2, 'var(--purple)', () => canSeed2() && S.drift2);
+
+hooks.type = () => {
+  const [o, z] = CAMERA_DEFAULT[S.type]; offset = [...o]; zoom = z;
+};
+hooks.drift1 = () => { if (S.drift1) { driftBase = [S.j1r, S.j1i]; driftTime = 0; } };
+hooks.drift2 = () => { if (S.drift2) { driftBase2 = [S.j2r, S.j2i]; driftTime2 = 0; } };
+hooks.j1r = hooks.j1i = () => { if (S.drift1) { driftBase = [S.j1r, S.j1i]; driftTime = 0; } };
+hooks.j2r = hooks.j2i = () => { if (S.drift2) { driftBase2 = [S.j2r, S.j2i]; driftTime2 = 0; } };
+
+/* --- Color tab --- */
+heading('color', 'Base palette', 'var(--fuchsia)');
+const sw = add('color', el(`<div class="swatches">
+  <button data-p="1" style="background:linear-gradient(90deg,#1e3a8a,#3b82f6,#67e8f9)"></button>
+  <button data-p="2" style="background:linear-gradient(90deg,#7f1d1d,#f97316,#fde047)"></button>
+  <button data-p="3" style="background:linear-gradient(90deg,#064e3b,#22c55e,#bef264)"></button>
+  <button data-p="4" style="background:linear-gradient(90deg,#581c87,#d946ef,#f9a8d4)"></button>
+  <button data-p="5" style="background:conic-gradient(#fef08a,#a7f3d0,#fbcfe8,#fef08a)">+</button></div>`));
+syncers.palette = () => [...sw.children].forEach(b => b.classList.toggle('on', +b.dataset.p === S.palette));
+[...sw.children].forEach(b => b.addEventListener('click', () => { S.palette = +b.dataset.p; syncers.palette(); changed('palette'); }));
+syncers.palette();
+
+const gWrap = add('color', el(`<div><h4 style="--acc:var(--fuchsia)">Custom gradient</h4><div class="stops"></div><div class="gprev" id="gprev"></div></div>`), () => S.palette === 5);
+function renderStops() {
+  const st = gWrap.querySelector('.stops'); st.innerHTML = '';
+  S.custom.forEach((col, i) => {
+    const inp = document.createElement('input'); inp.type = 'color'; inp.value = col;
+    inp.addEventListener('input', () => { S.custom[i] = inp.value; updateGradientTexture(); saveSoon(); });
+    st.appendChild(inp);
+  });
+  const minus = el('<button class="mini">−</button>'), plus = el('<button class="mini">+</button>');
+  minus.onclick = () => { if (S.custom.length > 2) { S.custom.pop(); renderStops(); updateGradientTexture(); saveSoon(); } };
+  plus.onclick = () => { if (S.custom.length < 16) { S.custom.push('#ffffff'); renderStops(); updateGradientTexture(); saveSoon(); } };
+  st.append(minus, plus);
+}
+syncers.custom = () => { renderStops(); updateGradientTexture(); };
+
+slider('color', 'hue', 'Global hue shift', 0, 1, 0.01, 2, 'var(--fuchsia)');
+slider('color', 'sat', 'Saturation', 0, 3, 0.05, 2, 'var(--fuchsia)');
+slider('color', 'val', 'Brightness', 0, 3, 0.05, 2, 'var(--fuchsia)');
+toggle('color', 'cycle', 'Auto-cycle colors', 'var(--fuchsia)');
+toggle('color', 'glow', 'Interior orbit glow', 'var(--fuchsia)');
+slider('color', 'cycleSpeed', 'Animation speed', 0.1, 10, 0.1, 1, 'var(--fuchsia)', () => S.cycle || S.glow);
+
+/* --- Traps tab --- */
+select('traps', 'trapType', 'Orbit trap', [[0, 'None'], [1, 'Point (origin)'], [2, 'Cross / axes'], [3, 'Circle'], [4, 'N-gon (polygon)'], [5, 'Custom image mask']], true);
+slider('traps', 'trapSides', 'N-gon sides', 3, 12, 1, 0, 'var(--amber)', () => S.trapType === 4);
+const fileRow = add('traps', el(`<div class="row" style="--acc:var(--amber)"><div class="lab"><span>Mask image (PNG with transparency)</span></div><input type="file" accept="image/*" class="file"></div>`), () => S.trapType === 5);
+slider('traps', 'trapScale', 'Mask scale', 0.1, 10, 0.1, 1, 'var(--amber)', () => S.trapType === 5);
+slider('traps', 'trapBlend', 'Trap opacity blend', 0, 1, 0.05, 2, 'var(--amber)', () => S.trapType > 0);
+slider('traps', 'trapSharp', 'Line sharpness', 1, 100, 1, 0, 'var(--amber)', () => S.trapType > 0);
+toggle('traps', 'isolate', 'Isolate one iteration', 'var(--amber)', () => S.trapType > 0);
+slider('traps', 'targetIter', 'Target iteration', 0, 100, 1, 0, 'var(--amber)', () => S.trapType > 0 && S.isolate);
+toggle('traps', 'trapOnly', 'Show trap only (mask)', 'var(--amber)', () => S.trapType > 0);
+add('traps', el('<p class="note">Tip: set Trap opacity above 0 to see the trap lines over the fractal.</p>'), () => S.trapType > 0 && S.trapBlend === 0 && !S.trapOnly);
+
+fileRow.querySelector('input').addEventListener('change', e => {
+  const f = e.target.files[0]; if (!f) return;
+  const img = new Image();
+  img.onload = () => {
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, texTrap);
+    gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+    gl.generateMipmap(gl.TEXTURE_2D);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+    URL.revokeObjectURL(img.src);
+    if (S.trapBlend === 0) { S.trapBlend = 0.6; syncCtl('trapBlend'); }
+    needsRender = true; refreshVis();
+  };
+  img.src = URL.createObjectURL(f);
+});
+
+/* --- View tab --- */
+slider('view', 'rotation', 'Canvas rotation (°)', -180, 180, 1, 0);
+select('view', 'res', 'Render resolution', [[0.5, 'Low — fastest'], [0.75, 'Medium — balanced'], [1, 'Full — sharpest']], true);
+select('view', 'ssaa', 'Anti-aliasing (SSAA)', [[1, 'Off — 1×'], [2, '2× (4 samples)'], [3, '3× (9 samples)']], true);
+add('view', el('<p class="note">Anti-aliasing drops to 1× while you touch the screen so gestures stay smooth. Saved images always render at full resolution.</p>'));
+toggle('view', 'hud', 'Show coordinates');
+const btnResetView = add('view', el('<button class="btn">Reset camera</button>'));
+const btnResetAll = add('view', el('<button class="btn" style="color:#fca5a5">Reset all settings</button>'));
+hooks.res = resize;
+hooks.hud = () => document.body.classList.toggle('nohud', !S.hud);
+
+/* ---------------- Sheet + tabs ---------------- */
+function openSheet(on) {
+  sheet.classList.toggle('open', on);
+  document.body.classList.toggle('sheetopen', on);
+  if (on) syncAll();
+}
+$('btnSettings').onclick = () => openSheet(!sheet.classList.contains('open'));
+let grabY = null;
+$('grab').addEventListener('pointerdown', e => { grabY = e.clientY; try { $('grab').setPointerCapture(e.pointerId); } catch (err) {} });
+$('grab').addEventListener('pointerup', e => { if (grabY !== null && (e.clientY - grabY > 30 || Math.abs(e.clientY - grabY) < 6)) openSheet(false); grabY = null; });
+document.querySelectorAll('#tabs button').forEach(b => b.addEventListener('click', () => {
+  document.querySelectorAll('#tabs button').forEach(x => x.classList.toggle('on', x === b));
+  document.querySelectorAll('.pane').forEach(p => p.classList.toggle('on', p.id === 'p-' + b.dataset.tab));
+}));
+
+/* ---------------- Actions ---------------- */
+function resetCamera() { const [o, z] = CAMERA_DEFAULT[S.type]; offset = [...o]; zoom = z; S.rotation = 0; syncCtl('rotation'); needsRender = true; saveSoon(); }
+$('btnReset').onclick = resetCamera;
+btnResetView.onclick = resetCamera;
+btnResetAll.onclick = () => {
+  if (!confirm('Reset every setting to default?')) return;
+  S = JSON.parse(JSON.stringify(DEFAULTS));
+  resetCamera(); resize(); syncAll(); updateGradientTexture(); hooks.hud(); saveSoon();
+};
+
+$('btnHide').onclick = () => { document.body.classList.add('hideui'); openSheet(false); toast('Tap the small dot (top-right) to bring controls back', 2200); };
+$('restore').onclick = () => document.body.classList.remove('hideui');
+
+const SPOTS = [[-0.743644, 0.131826], [0.254987, 0.0005], [-0.1011, 0.9563], [-1.25066, 0.02012], [-0.7453, 0.1127], [-0.16, 1.0405], [-1.7499, 0.0], [0.2817, 0.53]];
+$('btnSurprise').onclick = () => {
+  const types = [0, 1, 2, 4];
+  S.type = types[Math.floor(Math.random() * types.length)];
+  S.multi = 0; S.power = 2; S.invert = false;
+  S.palette = 1 + Math.floor(Math.random() * 5);
+  S.hue = +Math.random().toFixed(2);
+  S.sat = +(0.6 + Math.random() * 1.2).toFixed(2);
+  S.rotation = 0;
+  if (S.type === 1) {
+    const ang = Math.random() * Math.PI * 2;  // seeds on/near the main cardioid edge make the best Julias
+    const cr = 0.5 * Math.cos(ang) - 0.25 * Math.cos(2 * ang), ci = 0.5 * Math.sin(ang) - 0.25 * Math.sin(2 * ang);
+    S.j1r = +(cr * (0.98 + Math.random() * 0.06)).toFixed(4); S.j1i = +(ci * (0.98 + Math.random() * 0.06)).toFixed(4);
+    offset = [0, 0]; zoom = 0.3 + Math.random() * 0.25;
+  } else if (S.type === 0) {
+    const p = SPOTS[Math.floor(Math.random() * SPOTS.length)];
+    offset = [...p]; zoom = Math.pow(10, Math.random() * 2.5);
+  } else {
+    const [o, z] = CAMERA_DEFAULT[S.type]; offset = [...o]; zoom = z * (1 + Math.random() * 2);
+  }
+  if (S.drift1) hooks.drift1();
+  syncAll(); updateGradientTexture(); needsRender = true; saveSoon();
+};
+
+/* ---------------- Export ---------------- */
+async function savePNG() {
+  toast('Rendering full-resolution image…', 8000);
+  await new Promise(r => setTimeout(r, 40));
+  const ow = canvas.width, oh = canvas.height;
+  const dpr = Math.min(window.devicePixelRatio || 1, 3);
+  canvas.width = Math.round(canvas.clientWidth * dpr);
+  canvas.height = Math.round(canvas.clientHeight * dpr);
+  draw(S.maxIter > 600 ? 1 : 2);
+  const url = canvas.toDataURL('image/png');
+  canvas.width = ow; canvas.height = oh; needsRender = true;
+  const name = `fractal_${Date.now()}.png`;
+  const P = window.Capacitor && window.Capacitor.Plugins;
+  try {
+    if (P && P.Filesystem && P.Share) {
+      const res = await P.Filesystem.writeFile({ path: name, data: url.split(',')[1], directory: 'CACHE' });
+      $('toast').classList.remove('on');
+      await P.Share.share({ title: 'Fractal', files: [res.uri], dialogTitle: 'Save or share fractal' });
+      return;
+    }
+    const blob = await (await fetch(url)).blob();
+    const file = new File([blob], name, { type: 'image/png' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      $('toast').classList.remove('on');
+      await navigator.share({ files: [file], title: 'Fractal' });
+      return;
+    }
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click();
+    toast('Image saved');
+  } catch (err) {
+    const msg = String((err && err.message) || err);
+    if (!/cancel|abort/i.test(msg)) toast('Could not save: ' + msg); else $('toast').classList.remove('on');
+  }
+}
+$('btnSave').onclick = savePNG;
+
+/* ---------------- Native (Capacitor) niceties ---------------- */
+(function native() {
+  const P = window.Capacitor && window.Capacitor.Plugins;
+  if (!P) return;
+  try { P.StatusBar && P.StatusBar.hide(); } catch (e) {}
+  try {
+    P.App && P.App.addListener('backButton', () => {
+      if (sheet.classList.contains('open')) openSheet(false);
+      else if (document.body.classList.contains('hideui')) document.body.classList.remove('hideui');
+      else P.App.exitApp();
+    });
+  } catch (e) {}
+})();
+
+/* ---------------- Render ---------------- */
+const hud = $('hud');
+function draw(samples) {
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texTrap);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, texGrad);
+  gl.uniform2f(U.res, canvas.width, canvas.height);
+  gl.uniform2f(U.offset, offset[0], offset[1]);
+  gl.uniform1f(U.zoom, zoom);
+  gl.uniform1f(U.rotation, S.rotation * Math.PI / 180);
+  gl.uniform1i(U.maxIter, S.maxIter);
+  gl.uniform1i(U.fractalType, S.type);
+  gl.uniform1f(U.power, S.power);
+  gl.uniform2f(U.juliaC, S.j1r, S.j1i);
+  gl.uniform2f(U.juliaC2, S.j2r, S.j2i);
+  gl.uniform1i(U.multiMode, S.type === 3 ? 0 : S.multi);
+  gl.uniform1i(U.palette, S.palette);
+  gl.uniform1i(U.gradientMap, 1);
+  gl.uniform1i(U.trapMap, 0);
+  gl.uniform1f(U.hue, S.hue);
+  gl.uniform1f(U.sat, S.sat);
+  gl.uniform1f(U.val, S.val);
+  gl.uniform1f(U.time, shaderTime);
+  gl.uniform1i(U.cycleColor, S.cycle ? 1 : 0);
+  gl.uniform1f(U.bailout, S.bailout);
+  gl.uniform1i(U.invertSpace, S.invert ? 1 : 0);
+  gl.uniform1i(U.interiorGlow, S.glow ? 1 : 0);
+  gl.uniform1i(U.trapType, S.trapType);
+  gl.uniform1f(U.trapBlend, S.trapBlend);
+  gl.uniform1f(U.trapScale, S.trapScale);
+  gl.uniform1f(U.trapSides, S.trapSides);
+  gl.uniform1f(U.trapSharpness, S.trapSharp);
+  gl.uniform1i(U.trapOnly, S.trapOnly ? 1 : 0);
+  gl.uniform1i(U.isolateIter, S.isolate ? S.targetIter : -1);
+  gl.uniform1i(U.samples, samples);
+  gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+}
+
+let lastHud = '';
+function frame(now) {
+  let go = needsRender;
+  const sheetOpen = sheet.classList.contains('open');
+
+  if (zoomTween) {
+    const k = Math.min(1, (now - zoomTween.t0) / 240);
+    const e = 1 - Math.pow(1 - k, 3);
+    const target = Math.pow(zoomTween.f, e);
+    zoomAt(zoomTween.x, zoomTween.y, target / zoomTween.applied);
+    zoomTween.applied = target;
+    if (k >= 1) { zoomTween = null; saveSoon(); }
+    go = true;
+  }
+  if (S.drift1 && canSeed1()) {
+    driftTime += 0.005 * S.speed1;
+    S.j1r = driftBase[0] + Math.sin(driftTime * 0.8) * 0.04 + (Math.cos(driftTime * 0.3) - 1) * 0.02;
+    S.j1i = driftBase[1] + (Math.cos(driftTime * 1.1) - 1) * 0.04 + Math.sin(driftTime * 0.5) * 0.02;
+    if (sheetOpen) { syncCtl('j1r'); syncCtl('j1i'); }
+    go = true;
+  }
+  if (S.drift2 && canSeed2()) {
+    driftTime2 += 0.005 * S.speed2;
+    S.j2r = driftBase2[0] + (Math.cos(driftTime2 * 0.5) - 1) * 0.05 + Math.sin(driftTime2 * 0.9) * 0.01;
+    S.j2i = driftBase2[1] + Math.sin(driftTime2 * 0.7) * 0.05 + (Math.cos(driftTime2 * 0.4) - 1) * 0.01;
+    if (sheetOpen) { syncCtl('j2r'); syncCtl('j2i'); }
+    go = true;
+  }
+  if (S.cycle || S.glow) { shaderTime += 0.01 * S.cycleSpeed; go = true; }
+
+  if (go) {
+    const animating = interacting || zoomTween || S.drift1 || S.drift2;
+    draw(animating ? 1 : S.ssaa);
+    needsRender = false;
+    const h = `${offset[0].toFixed(6)} ${offset[1] >= 0 ? '+' : '−'} ${Math.abs(offset[1]).toFixed(6)}i<br>zoom ${zoom.toExponential(2)}×`;
+    if (h !== lastHud) { hud.innerHTML = h; lastHud = h; }
+  }
+  requestAnimationFrame(frame);
+}
+
+/* ---------------- Boot ---------------- */
+document.body.classList.toggle('nohud', !S.hud);
+resize();
+syncAll();
+updateGradientTexture();
+requestAnimationFrame(frame);
+try {
+  if (!localStorage.getItem(STORE_KEY + '-hinted')) {
+    setTimeout(() => toast('Drag to pan · pinch to zoom · double-tap to dive in<br>Pick a Julia set and tap <b>Seed</b> to sculpt it'), 600);
+    localStorage.setItem(STORE_KEY + '-hinted', '1');
+  }
+} catch (e) {}
+})();
+</script>
+</body>
+</html>
